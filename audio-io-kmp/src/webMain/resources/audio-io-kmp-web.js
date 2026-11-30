@@ -61,7 +61,9 @@
     }
 
     function consoleError(message, error) {
-        if (globalThis.console) globalThis.console.error('audio-io-kmp: ' + message, error);
+        if (!globalThis.console) return;
+        if (error === undefined) globalThis.console.error('audio-io-kmp: ' + message);
+        else globalThis.console.error('audio-io-kmp: ' + message, error);
     }
 
     // ==================== devices ====================
@@ -128,7 +130,7 @@
         // A fresh context is suspended until the first user gesture; the unlock
         // listener resumes it, and start() asks again for callers that run from
         // a gesture.
-        contexts.set(id, { ctx: ctx, block: 0, capture: null, playback: null, status: 0 });
+        contexts.set(id, { id: id, ctx: ctx, block: 0, capture: null, playback: null, status: 0 });
         installUnlock();
         return id;
     };
@@ -179,7 +181,7 @@
      * while Chrome silently ignores it. The first accepted set is used, so the
      * capture still opens on the default device when the exact request fails.
      */
-    function openMicrophone(deviceId, channels) {
+    function openMicrophone(deviceId, channels, tried) {
         var specific = {
             echoCancellation: false,
             noiseSuppression: false,
@@ -192,6 +194,7 @@
         var attempts = [specific, deviceOnly, true];
 
         function attempt(index) {
+            tried.push(attempts[index]);
             return navigator.mediaDevices.getUserMedia({ audio: attempts[index] }).catch(function (error) {
                 if (index + 1 >= attempts.length) throw error;
                 return attempt(index + 1);
@@ -201,6 +204,46 @@
         return attempt(0);
     }
 
+    /** Logs what the browser sees, so a refusal can be told apart from a bug. */
+    function reportInputDevices() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        navigator.mediaDevices.enumerateDevices().then(function (list) {
+            var inputs = list.filter(function (device) {
+                return device.kind === 'audioinput';
+            });
+            consoleError(
+                'audio inputs visible to the page: ' + (inputs.length
+                    ? inputs.map(function (device) {
+                        return device.label || '(label hidden until permission)';
+                    }).join(' | ')
+                    : 'none'),
+            );
+        }).catch(function () {
+            // Enumerating is diagnostics only.
+        });
+    }
+
+    /**
+     * Some browsers refuse a capture that is requested during the initial load
+     * (before the page has a user gesture). Retries once on the first gesture;
+     * the next failure is final and gets logged.
+     */
+    function retryCaptureAfterGesture(entry, capture, deviceId, channels, frames) {
+        if (capture.retryInstalled || typeof document === 'undefined') return;
+        capture.retryInstalled = true;
+        function retry() {
+            document.removeEventListener('pointerdown', retry, true);
+            document.removeEventListener('keydown', retry, true);
+            document.removeEventListener('touchend', retry, true);
+            if (entry.capture !== capture) return;
+            globalThis.audioIo_openCapture(entry.id, deviceId, channels, frames);
+        }
+
+        document.addEventListener('pointerdown', retry, true);
+        document.addEventListener('keydown', retry, true);
+        document.addEventListener('touchend', retry, true);
+    }
+
     globalThis.audioIo_openCapture = function (id, deviceId, channels, frames) {
         var entry = context(id);
         if (!entry) return;
@@ -208,7 +251,8 @@
         entry.status = 0;
         var capture = { channels: channels, ring: new Float32Array(0), capacity: 0, read: 0, write: 0 };
         entry.capture = capture;
-        openMicrophone(deviceId, channels).then(function (stream) {
+        var tried = [];
+        openMicrophone(deviceId, channels, tried).then(function (stream) {
             if (entry.capture !== capture) {
                 stream.getTracks().forEach(function (track) { track.stop(); });
                 return;
@@ -245,7 +289,18 @@
         }).catch(function (error) {
             if (entry.capture !== capture) return;
             entry.status = error && error.name === 'NotAllowedError' ? -1 : -2;
-            consoleError('cannot open the microphone', error);
+            if (!capture.retryInstalled) {
+                retryCaptureAfterGesture(entry, capture, deviceId, channels, frames);
+                consoleError(
+                    'cannot open the microphone yet (tried ' + JSON.stringify(tried) +
+                        '), retrying on the first user gesture',
+                    error,
+                );
+                reportInputDevices();
+                return;
+            }
+            consoleError('cannot open the microphone (tried ' + JSON.stringify(tried) + ')', error);
+            reportInputDevices();
         });
     };
 
