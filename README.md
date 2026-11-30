@@ -69,7 +69,7 @@ Start button.
 
 ```kotlin
 commonMain.dependencies {
-    implementation("cn.enaium.audio:audio-io-kmp:1.1.0")
+    implementation("cn.enaium.audio:audio-io-kmp:1.1.1")
 }
 ```
 
