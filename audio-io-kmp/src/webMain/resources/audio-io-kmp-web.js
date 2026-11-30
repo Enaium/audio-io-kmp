@@ -170,6 +170,37 @@
         }
     }
 
+    /**
+     * Opens the microphone with constraints from specific to plain.
+     *
+     * Browsers disagree on which track constraints they can satisfy: Firefox
+     * rejects the whole call with NotFoundError when one of them cannot be
+     * honoured (a stale device id, a channel count the device does not report),
+     * while Chrome silently ignores it. The first accepted set is used, so the
+     * capture still opens on the default device when the exact request fails.
+     */
+    function openMicrophone(deviceId, channels) {
+        var specific = {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+        };
+        if (channels > 0) specific.channelCount = { ideal: channels };
+        if (deviceId) specific.deviceId = { exact: deviceId };
+        var deviceOnly = {};
+        if (deviceId) deviceOnly.deviceId = { exact: deviceId };
+        var attempts = [specific, deviceOnly, true];
+
+        function attempt(index) {
+            return navigator.mediaDevices.getUserMedia({ audio: attempts[index] }).catch(function (error) {
+                if (index + 1 >= attempts.length) throw error;
+                return attempt(index + 1);
+            });
+        }
+
+        return attempt(0);
+    }
+
     globalThis.audioIo_openCapture = function (id, deviceId, channels, frames) {
         var entry = context(id);
         if (!entry) return;
@@ -177,14 +208,7 @@
         entry.status = 0;
         var capture = { channels: channels, ring: new Float32Array(0), capacity: 0, read: 0, write: 0 };
         entry.capture = capture;
-        var constraints = {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false
-        };
-        if (channels > 0) constraints.channelCount = { ideal: channels };
-        if (deviceId) constraints.deviceId = { exact: deviceId };
-        navigator.mediaDevices.getUserMedia({ audio: constraints }).then(function (stream) {
+        openMicrophone(deviceId, channels).then(function (stream) {
             if (entry.capture !== capture) {
                 stream.getTracks().forEach(function (track) { track.stop(); });
                 return;
