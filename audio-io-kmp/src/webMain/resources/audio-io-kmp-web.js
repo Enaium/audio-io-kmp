@@ -30,6 +30,32 @@
     var devices = [];
     var defaults = [null, null];
 
+    // A context created before the page saw a user gesture starts suspended:
+    // its callbacks never fire, so a visualizer opened in a fresh tab would
+    // stay silent until something else resumed it. Resume every context once on
+    // the first interaction and stop listening; contexts created after that run
+    // from the start anyway.
+    var unlockInstalled = false;
+
+    function unlockAudio() {
+        contexts.forEach(function (entry) {
+            entry.ctx.resume().catch(function () {
+            });
+        });
+        document.removeEventListener('pointerdown', unlockAudio, true);
+        document.removeEventListener('keydown', unlockAudio, true);
+        document.removeEventListener('touchend', unlockAudio, true);
+        unlockInstalled = false;
+    }
+
+    function installUnlock() {
+        if (unlockInstalled || typeof document === 'undefined') return;
+        unlockInstalled = true;
+        document.addEventListener('pointerdown', unlockAudio, true);
+        document.addEventListener('keydown', unlockAudio, true);
+        document.addEventListener('touchend', unlockAudio, true);
+    }
+
     function context(id) {
         return contexts.get(id) || null;
     }
@@ -99,9 +125,11 @@
             }
         }
         var id = nextContext++;
-        // A fresh context is suspended until the first user gesture; start()
-        // resumes it.
+        // A fresh context is suspended until the first user gesture; the unlock
+        // listener resumes it, and start() asks again for callers that run from
+        // a gesture.
         contexts.set(id, { ctx: ctx, block: 0, capture: null, playback: null, status: 0 });
+        installUnlock();
         return id;
     };
 
@@ -300,7 +328,10 @@
 
     globalThis.audioIo_start = function (id) {
         var entry = context(id);
-        if (entry) entry.ctx.resume();
+        if (!entry) return;
+        if (entry.ctx.state === 'suspended') installUnlock();
+        entry.ctx.resume().catch(function () {
+        });
     };
 
     globalThis.audioIo_suspend = function (id) {

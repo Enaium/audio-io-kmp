@@ -149,6 +149,9 @@ val copyWasmAssets by tasks.registering {
     val sdlAssets = rootProject.layout.buildDirectory.dir("wasm/node_modules/@enaium/sdl-kmp")
     val imguiAssets = rootProject.layout.buildDirectory.dir("wasm/node_modules/@enaium/imgui-kmp")
     val output = layout.buildDirectory.dir("generated/wasmResources")
+    inputs.file(rootProject.file("audio-io-kmp/src/webMain/resources/audio-io-kmp-web.js"))
+    inputs.dir(sdlAssets)
+    inputs.dir(imguiAssets)
     outputs.dir(output)
     doLast {
         val dir = output.get().asFile
